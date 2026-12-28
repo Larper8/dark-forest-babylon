@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#05080f" />
+  <title>Тёмный Лес — Babylon.js</title>
+  <meta name="description" content="Мрачная ночная игра от первого лица в лесу на Babylon.js с управлением для мобильных устройств." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23b7cceb'/%3E%3Ccircle cx='11' cy='12' r='3' fill='%23889db8' opacity='0.5'/%3E%3Ccircle cx='20' cy='20' r='4' fill='%23788fa8' opacity='0.45'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./src/styles.css" />
+</head>
+<body>
+  <canvas id="renderCanvas" aria-label="Игровое поле Тёмный Лес"></canvas>
+
+  <!-- Atmospheric screen overlays -->
+  <div id="vignetteOverlay" class="overlay-layer pointer-none"></div>
+  <div id="fearOverlay" class="overlay-layer pointer-none"></div>
+  <div id="grainOverlay" class="overlay-layer pointer-none"></div>
+
+  <!-- Title screen over live 3D moonlit forest -->
+  <div id="titleScreen" class="screen-overlay">
+    <div class="title-content">
+      <div class="title-eyebrow">BABYLON.JS · ОТ ПЕРВОГО ЛИЦА</div>
+      <h1 class="game-title">ТЁМНЫЙ ЛЕС</h1>
+      <p class="game-subtitle">
+        Отыщи 5 ритуальных фонарей под холодной луной.<br />
+        Свет фонарика сдерживает то, что крадётся в тумане.
+      </p>
+      <button id="startBtn" class="btn-primary" type="button">ВОЙТИ В ЛЕС</button>
+      <div class="controls-hint">
+        <span>Телефон: левый джойстик — шаг · правый экран — обзор</span>
+        <span>ПК: WASD · мышь · F — фонарик · Shift — бег</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Loading overlay -->
+  <div id="loadingOverlay" class="screen-overlay loading-overlay">
+    <div class="loading-inner">
+      <div class="loading-ring"></div>
+      <div class="loading-text">Генерация ночного леса…</div>
+      <div id="loadingSub" class="loading-sub">Загрузка коры, ветвей и лунного света</div>
+    </div>
+  </div>
+
+  <!-- Active HUD -->
+  <div id="hud" class="hud hidden">
+    <div class="hud-top">
+      <div class="hud-pill" id="lanternCounter" aria-live="polite">
+        <span class="lantern-dot"></span>
+        <span id="lanternText">0 / 5</span>
+      </div>
+      <div class="hud-meters">
+        <div class="meter-row" title="Заряд фонарика">
+          <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 7h4l3-3h5v16h-5l-3-3H6V7zm12 2h3m-3 3h4m-4 3h3" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <div class="meter-track"><div id="batteryFill" class="meter-fill battery-fill"></div></div>
+        </div>
+        <div class="meter-row" title="Выносливость">
+          <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linejoin="round"/>
+          </svg>
+          <div class="meter-track"><div id="staminaFill" class="meter-fill stamina-fill"></div></div>
+        </div>
+      </div>
+      <div class="hud-actions-top">
+        <button id="audioBtn" class="icon-btn" type="button" aria-label="Звук">
+          <svg id="audioOnIcon" viewBox="0 0 24 24"><path d="M11 5L6 9H2v6h4l5 4V5zm4.5 3.5a5 5 0 010 7m3-9.5a9 9 0 010 12" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg>
+          <svg id="audioOffIcon" class="hidden" viewBox="0 0 24 24"><path d="M11 5L6 9H2v6h4l5 4V5zm5 4l5 6m0-6l-5 6" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg>
+        </button>
+        <button id="pauseBtn" class="icon-btn" type="button" aria-label="Пауза">
+          <svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Subtle reticle -->
+    <div id="reticle" class="reticle"></div>
+
+    <!-- Contextual interact prompt -->
+    <button id="interactPrompt" class="interact-prompt hidden" type="button">
+      <span class="interact-key">ВЗЯТЬ ФОНАРЬ</span>
+    </button>
+
+    <!-- Whisper / status banner -->
+    <div id="statusToast" class="status-toast hidden"></div>
+
+    <!-- Touch look area (right half) & virtual joystick (left half) -->
+    <div id="touchLayer" class="touch-layer">
+      <div id="joystickZone" class="joystick-zone">
+        <div id="joystickBase" class="joystick-base">
+          <div id="joystickThumb" class="joystick-thumb"></div>
+        </div>
+      </div>
+      <div id="lookZone" class="look-zone"></div>
+
+      <div class="action-buttons">
+        <button id="flashlightBtn" class="action-btn active" type="button" aria-label="Фонарик">
+          <svg viewBox="0 0 24 24"><path d="M4 9h4l4-3h7v12h-7l-4-3H4V9zm15 3h3" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>СВЕТ</span>
+        </button>
+        <button id="sprintBtn" class="action-btn" type="button" aria-label="Бег">
+          <svg viewBox="0 0 24 24"><path d="M13 4a2 2 0 110 4 2 2 0 010-4zM6 20l4-6 3 2 2-4-3-2-3 2-3-2m9 4l3 6" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>БЕГ</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pause overlay -->
+  <div id="pauseScreen" class="screen-overlay hidden">
+    <div class="modal-card">
+      <h2>ПАУЗА</h2>
+      <p class="modal-sub">Фонарей найдено: <strong id="pauseLanterns">0 / 5</strong></p>
+      <div class="modal-btns">
+        <button id="resumeBtn" class="btn-primary" type="button">ПРОДОЛЖИТЬ</button>
+        <button id="restartPauseBtn" class="btn-secondary" type="button">ЗАНОВО</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- End screen (win or caught) -->
+  <div id="endScreen" class="screen-overlay hidden">
+    <div class="modal-card">
+      <div id="endEyebrow" class="title-eyebrow">НОЧЬ ЗАКОНЧИЛАСЬ</div>
+      <h2 id="endTitle">ВАС НАСТИГЛА ТЬМА</h2>
+      <p id="endSubtitle" class="modal-sub">Лес не отпускает тех, кто заблудился во тьме.</p>
+      <div id="endStats" class="end-stats"></div>
+      <div class="modal-btns">
+        <button id="retryBtn" class="btn-primary" type="button">ИГРАТЬ СНОВА</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

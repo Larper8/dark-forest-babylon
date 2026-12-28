@@ -1,0 +1,18 @@
+{
+  "name": "dark-forest-babylon",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Mobile-first first-person horror forest game built with Babylon.js",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4173"
+  },
+  "dependencies": {
+    "@babylonjs/core": "^7.46.0"
+  },
+  "devDependencies": {
+    "vite": "^6.2.0"
+  }
+}
