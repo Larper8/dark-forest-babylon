@@ -276,16 +276,16 @@ export function createNightSkyAndMoon(scene, glowLayer) {
   // Primary cool silvery-blue moonlight directional light aligned directly from the moon!
   const moonLight = new DirectionalLight('moonLight', moonDir.scale(-1), scene);
   moonLight.position = moonDir.scale(70);
-  moonLight.diffuse = new Color3(0.64, 0.77, 1.0);
-  moonLight.specular = new Color3(0.76, 0.85, 1.0);
-  moonLight.intensity = 1.95;
+  moonLight.diffuse = new Color3(0.58, 0.72, 0.96);
+  moonLight.specular = new Color3(0.42, 0.54, 0.76);
+  moonLight.intensity = 1.15;
 
   // Cold nocturnal ambient sky/ground fill so detailed bark crevices stay readable yet dark & eerie
   const hemiLight = new HemisphericLight('hemiLight', new Vector3(0, 1, 0), scene);
-  hemiLight.diffuse = new Color3(0.32, 0.42, 0.62);
-  hemiLight.groundColor = new Color3(0.11, 0.14, 0.20);
-  hemiLight.specular = new Color3(0.22, 0.27, 0.36);
-  hemiLight.intensity = 1.38;
+  hemiLight.diffuse = new Color3(0.28, 0.38, 0.56);
+  hemiLight.groundColor = new Color3(0.08, 0.11, 0.16);
+  hemiLight.specular = new Color3(0.14, 0.19, 0.26);
+  hemiLight.intensity = 0.85;
 
   return {
     moonDir,

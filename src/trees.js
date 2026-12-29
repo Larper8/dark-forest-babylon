@@ -8,7 +8,13 @@ import {
   Matrix,
   Quaternion,
 } from '@babylonjs/core';
-import { getGroundHeight, getGroundNormal, WORLD_RADIUS } from './terrain.js';
+import {
+  getGroundHeight,
+  getGroundNormal,
+  getForestBiome,
+  CHUNK_SIZE,
+  TERRAIN_ACTIVE_RADIUS,
+} from './terrain.js';
 
 // Deterministic seeded PRNG for reproducible handcrafted-feeling tree geometry
 function mulberry32(seed) {
@@ -540,6 +546,7 @@ function makeBarkMaterial(name, prefix, scene, uTint = new Color3(0.84, 0.86, 0.
   mat.specularIntensity = 0.48;
   mat.environmentIntensity = 0.46;
   mat.maxSimultaneousLights = 3;
+  mat.usePhysicalLightFalloff = false;
   mat.backFaceCulling = true;
   return mat;
 }
@@ -562,6 +569,7 @@ function makeFoliageMaterial(name, texturePath, scene, tint = new Color3(0.82, 0
   mat.specularIntensity = 0.34;
   mat.environmentIntensity = 0.48;
   mat.maxSimultaneousLights = 3;
+  mat.usePhysicalLightFalloff = false;
   mat.backFaceCulling = false;
   mat.twoSidedLighting = true;
   mat.forceDepthWrite = true;
@@ -694,140 +702,12 @@ export function createForestWorld(scene, reservedSpots = []) {
     if (geom.leafBuf) {
       leafMesh = bufferToMesh(`proto_${p.id}_leaves`, geom.leafBuf, scene, p.leafMat, false);
     }
-    return { ...p, barkMesh, leafMesh, barkMats: [], leafMats: [] };
+    barkMesh.alwaysSelectAsActiveMesh = true;
+    if (leafMesh) leafMesh.alwaysSelectAsActiveMesh = true;
+    return { ...p, barkMesh, leafMesh };
   });
 
-  function pushThinMatrix(arr, pos, scaleVec, rotX, rotY, rotZ) {
-    const q = Quaternion.RotationYawPitchRoll(rotY, rotX, rotZ);
-    const m = Matrix.Compose(scaleVec, q, pos);
-    arr.push(m);
-  }
-
-  let spawnedTrees = 0;
-  function spawnTree(proto, x, z, scale, rotY, leanX = 0, leanZ = 0, isHero = false) {
-    const y = getGroundHeight(x, z) - 0.12;
-    const pos = new Vector3(x, y, z);
-    const scl = new Vector3(scale, scale, scale);
-    pushThinMatrix(proto.barkMats, pos, scl, leanX, rotY, leanZ);
-
-    if (proto.leafMesh) {
-      if (isHero) {
-        const lInst = proto.leafMesh.createInstance(`heroLeaf_${spawnedTrees}`);
-        lInst.position.copyFrom(pos);
-        lInst.scaling.copyFrom(scl);
-        lInst.rotation.set(leanX, rotY, leanZ);
-        foliageInstances.push({
-          mesh: lInst,
-          baseX: leanX,
-          baseY: rotY,
-          baseZ: leanZ,
-          phase: rand() * Math.PI * 2,
-          amp: 0.008 + rand() * 0.007,
-          speed: 0.65 + rand() * 0.45,
-        });
-      } else {
-        pushThinMatrix(proto.leafMats, pos, scl, leanX, rotY, leanZ);
-      }
-    }
-
-    colliders.push({ x, z, r: proto.colRadius * scale });
-    spawnedTrees++;
-  }
-
-  // Hand-placed hero framing trees around spawn clearing (0, 0) looking toward (-0.24, 0.41, 0.88) moon!
-  spawnTree(protos[0], -5.8, 9.2, 1.08, 0.8, 0.02, -0.02, true);   // Left foreground Ancient Oak
-  spawnTree(protos[2], 6.4, 8.8, 1.02, 2.1, -0.01, 0.02, true);   // Right foreground Mossy Pine
-  spawnTree(protos[3], -4.5, 17.8, 1.10, 1.1, 0.04, 0.03, true);  // Twisted dead snag framing moon cleanly!
-  spawnTree(protos[1], 5.6, 21.5, 1.04, 4.2, -0.02, 0.01, true);  // Tall Oak framing right of moon
-  spawnTree(protos[0], -10.8, 15.5, 1.15, 3.3, 0.01, 0.02, true); // Deeper left oak
-  spawnTree(protos[4], 7.8, 14.5, 0.96, 0.4, 0.03, -0.01, true);  // Right mid-story sapling
-  spawnTree(protos[0], -8.2, -6.4, 1.05, 5.1, 0, 0, true);
-  spawnTree(protos[2], 7.9, -7.2, 0.98, 1.7, 0, 0, true);
-
-  // Scatter dense atmospheric forest across valley (124 richly detailed trees)
-  const targetTrees = 124;
-  let attempts = 0;
-  while (spawnedTrees < targetTrees && attempts < 2200) {
-    attempts++;
-    const angle = rand() * Math.PI * 2;
-    const rad = Math.pow(rand(), 0.62) * (WORLD_RADIUS + 2);
-    const x = Math.cos(angle) * rad;
-    const z = Math.sin(angle) * rad;
-
-    // Keep player spawn clearing & direct sightline corridor to moon open
-    if (Math.hypot(x, z) < 6.4) continue;
-    if (z > 0 && z < 16 && Math.abs(x + z * 0.25) < 3.4) continue;
-
-    // Keep ritual lantern spots readable
-    let blocked = false;
-    for (const s of reservedSpots) {
-      if (Math.hypot(x - s.x, z - s.z) < (s.r || 4.0)) {
-        blocked = true;
-        break;
-      }
-    }
-    if (blocked) continue;
-
-    // Natural minimum spacing between trunks
-    const minDist = rad < 20 ? 4.6 : 4.2;
-    for (const c of colliders) {
-      if (Math.hypot(x - c.x, z - c.z) < minDist) {
-        blocked = true;
-        break;
-      }
-    }
-    if (blocked) continue;
-
-    const roll = rand();
-    let proto;
-    if (roll < 0.28) proto = protos[0];
-    else if (roll < 0.50) proto = protos[1];
-    else if (roll < 0.72) proto = protos[2];
-    else if (roll < 0.86) proto = protos[3];
-    else proto = protos[4];
-
-    const scale = 0.78 + rand() * 0.52;
-    spawnTree(
-      proto,
-      x,
-      z,
-      scale,
-      rand() * Math.PI * 2,
-      (rand() - 0.5) * 0.09,
-      (rand() - 0.5) * 0.09,
-      false
-    );
-  }
-
-  // Upload all tree matrices as single GPU thinInstance buffers (~9 draw calls!)
-  function applyThinMatrices(mesh, mats) {
-    if (!mesh) return;
-    if (mats.length === 0) {
-      mesh.setEnabled(false);
-      return;
-    }
-    const buf = new Float32Array(mats.length * 16);
-    for (let i = 0; i < mats.length; i++) {
-      mats[i].copyToArray(buf, i * 16);
-    }
-    mesh.thinInstanceSetBuffer('matrix', buf, 16, true);
-    mesh.thinInstanceRefreshBoundingInfo(false);
-    mesh.freezeWorldMatrix();
-    mesh.alwaysSelectAsActiveMesh = true;
-  }
-
-  protos.forEach((p) => {
-    applyThinMatrices(p.barkMesh, p.barkMats);
-    if (p.leafMesh) {
-      if (p.leafMats.length > 0) {
-        applyThinMatrices(p.leafMesh, p.leafMats);
-      } else {
-        p.leafMesh.setEnabled(false);
-      }
-    }
-  });
-
-  // ---- Forest Props: Mossy Boulders, Fallen Logs, Fern/Grass Undergrowth ----
+  // ---- Forest Props Prototypes: Mossy Boulders, Fallen Logs, Fern/Grass Tufts ----
   const rockMat = new PBRMaterial('rockMat', scene);
   const rockAlb = new Texture('./textures/bark_oak_albedo.jpg', scene);
   const rockNrm = new Texture('./textures/bark_oak_normal.png', scene);
@@ -839,6 +719,7 @@ export function createForestWorld(scene, reservedSpots = []) {
   rockMat.roughness = 0.9;
   rockMat.specularIntensity = 0.35;
   rockMat.maxSimultaneousLights = 3;
+  rockMat.usePhysicalLightFalloff = false;
 
   const rockBuf = createBufferSet(true);
   const rockBase = Mesh.CreateIcoSphere('tmpRock', { radius: 1, subdivisions: 2 }, scene);
@@ -862,24 +743,9 @@ export function createForestWorld(scene, reservedSpots = []) {
   rockBuf.indices = Array.from(rInd);
   VertexData.ComputeNormals(rockBuf.positions, rockBuf.indices, rockBuf.normals);
   rockBase.dispose();
-
   const rockProto = bufferToMesh('proto_rock', rockBuf, scene, rockMat, true);
-  const rockMats = [];
-  for (let i = 0; i < 42; i++) {
-    const a = rand() * Math.PI * 2;
-    const r = 6 + rand() * (WORLD_RADIUS - 8);
-    const x = Math.cos(a) * r;
-    const z = Math.sin(a) * r;
-    const y = getGroundHeight(x, z);
-    const sx = 0.55 + rand() * 1.1;
-    const sy = 0.45 + rand() * 0.65;
-    const sz = 0.55 + rand() * 0.95;
-    pushThinMatrix(rockMats, new Vector3(x, y + sy * 0.22, z), new Vector3(sx, sy, sz), rand() * 0.3, rand() * Math.PI * 2, rand() * 0.3);
-    if (sx > 0.95) colliders.push({ x, z, r: Math.max(sx, sz) * 0.68 });
-  }
-  applyThinMatrices(rockProto, rockMats);
+  rockProto.alwaysSelectAsActiveMesh = true;
 
-  // Fallen mossy dead logs
   const logBuf = createBufferSet(true);
   const logPts = [
     new Vector3(-2.6, 0.14, 0),
@@ -899,22 +765,8 @@ export function createForestWorld(scene, reservedSpots = []) {
   const stubPts = [new Vector3(-0.2, 0.26, 0.08), new Vector3(0.35, 0.85, 0.58), new Vector3(0.6, 1.15, 0.72)];
   addTube(logBuf, stubPts, [0.12, 0.07, 0.02], 4, { uTiles: 1, vScale: 0.8, capEnd: true });
   const logProto = bufferToMesh('proto_log', logBuf, scene, oakBarkMat, true);
-  const logMats = [];
+  logProto.alwaysSelectAsActiveMesh = true;
 
-  for (let i = 0; i < 18; i++) {
-    const a = rand() * Math.PI * 2;
-    const r = 7 + rand() * (WORLD_RADIUS - 14);
-    const x = Math.cos(a) * r;
-    const z = Math.sin(a) * r;
-    if (Math.hypot(x, z) < 7) continue;
-    const nrm = getGroundNormal(x, z);
-    const y = getGroundHeight(x, z) + 0.04;
-    const s = 0.8 + rand() * 0.65;
-    pushThinMatrix(logMats, new Vector3(x, y, z), new Vector3(s, s, s), nrm.z * 0.5, rand() * Math.PI * 2, -nrm.x * 0.5);
-  }
-  applyThinMatrices(logProto, logMats);
-
-  // Dense Ground Ferns & Forest Grass Tufts (crossed cupped cards using undergrowth.png)
   const grassMat = new PBRMaterial('grassMat', scene);
   const grassTex = new Texture('./textures/undergrowth.png', scene);
   grassTex.hasAlpha = true;
@@ -928,6 +780,7 @@ export function createForestWorld(scene, reservedSpots = []) {
   grassMat.twoSidedLighting = true;
   grassMat.environmentIntensity = 0.38;
   grassMat.maxSimultaneousLights = 3;
+  grassMat.usePhysicalLightFalloff = false;
 
   const tuftBuf = createBufferSet(true);
   for (let p = 0; p < 3; p++) {
@@ -948,39 +801,266 @@ export function createForestWorld(scene, reservedSpots = []) {
     tuftBuf.indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
   }
   const tuftProto = bufferToMesh('proto_fern', tuftBuf, scene, grassMat, false);
-  const fernMats = [];
+  tuftProto.alwaysSelectAsActiveMesh = true;
 
-  for (let i = 0; i < 220; i++) {
-    let x, z;
-    if (i < 110 && colliders.length > 0) {
-      const host = colliders[Math.floor(rand() * Math.min(colliders.length, 85))];
-      const a = rand() * Math.PI * 2;
-      const d = host.r + 0.45 + rand() * 2.2;
-      x = host.x + Math.cos(a) * d;
-      z = host.z + Math.sin(a) * d;
-    } else {
-      const a = rand() * Math.PI * 2;
-      const r = 2.8 + rand() * (WORLD_RADIUS - 6);
-      x = Math.cos(a) * r;
-      z = Math.sin(a) * r;
-    }
-    const y = getGroundHeight(x, z);
-    const s = 0.65 + rand() * 0.85;
-    pushThinMatrix(fernMats, new Vector3(x, y, z), new Vector3(s, s * (0.78 + rand() * 0.45), s), 0, rand() * Math.PI * 2, 0);
+  // Helpers for deterministic infinite chunk generation
+  function chunkSeed(cx, cz) {
+    let h = Math.imul(cx, 374761393) + Math.imul(cz, 668265263) + 1442695041;
+    h = (h ^ (h >>> 13)) >>> 0;
+    h = Math.imul(h, 1274126177) >>> 0;
+    return (h ^ (h >>> 16)) >>> 0;
   }
-  applyThinMatrices(tuftProto, fernMats);
+
+  function composeMat(x, y, z, sx, sy, sz, rotX, rotY, rotZ) {
+    const q = Quaternion.RotationYawPitchRoll(rotY, rotX, rotZ);
+    return Matrix.Compose(new Vector3(sx, sy, sz), q, new Vector3(x, y, z));
+  }
+
+  // Hand-placed hero framing trees around spawn clearing (0, 0) looking toward moon (-0.24, 0.41, 0.88)
+  const heroSpecs = [
+    { pi: 0, x: -5.8, z: 9.2, s: 1.08, ry: 0.8, lx: 0.02, lz: -0.02 },
+    { pi: 2, x: 6.4, z: 8.8, s: 1.02, ry: 2.1, lx: -0.01, lz: 0.02 },
+    { pi: 3, x: -4.5, z: 17.8, s: 1.10, ry: 1.1, lx: 0.04, lz: 0.03 },
+    { pi: 1, x: 5.6, z: 21.5, s: 1.04, ry: 4.2, lx: -0.02, lz: 0.01 },
+    { pi: 0, x: -10.8, z: 15.5, s: 1.15, ry: 3.3, lx: 0.01, lz: 0.02 },
+    { pi: 4, x: 7.8, z: 14.5, s: 0.96, ry: 0.4, lx: 0.03, lz: -0.01 },
+    { pi: 0, x: -8.2, z: -6.4, s: 1.05, ry: 5.1, lx: 0, lz: 0 },
+    { pi: 2, x: 7.9, z: -7.2, s: 0.98, ry: 1.7, lx: 0, lz: 0 },
+  ];
+
+  // LRU chunk cache so walking back returns the exact same forest!
+  const chunkCache = new Map();
+  const MAX_CACHE = 96;
+
+  function generateChunkData(cx, cz) {
+    const key = `${cx},${cz}`;
+    if (chunkCache.has(key)) {
+      const hit = chunkCache.get(key);
+      // Refresh LRU order
+      chunkCache.delete(key);
+      chunkCache.set(key, hit);
+      return hit;
+    }
+
+    const r = mulberry32(chunkSeed(cx, cz));
+    const startX = cx * CHUNK_SIZE;
+    const startZ = cz * CHUNK_SIZE;
+    const treeMatsByProto = protos.map(() => []);
+    const rockMats = [];
+    const logMats = [];
+    const fernMats = [];
+    const localColliders = [];
+    const placedTrees = [];
+
+    // Include hero framing trees that belong inside this chunk
+    for (const h of heroSpecs) {
+      if (Math.floor(h.x / CHUNK_SIZE) === cx && Math.floor(h.z / CHUNK_SIZE) === cz) {
+        const y = getGroundHeight(h.x, h.z) - 0.12;
+        treeMatsByProto[h.pi].push(composeMat(h.x, y, h.z, h.s, h.s, h.s, h.lx, h.ry, h.lz));
+        localColliders.push({ x: h.x, z: h.z, r: protos[h.pi].colRadius * h.s });
+        placedTrees.push({ x: h.x, z: h.z, r: protos[h.pi].colRadius * h.s });
+      }
+    }
+
+    // Biome density: open moonlit glades <-> dense ancient woodland
+    const midBiome = getForestBiome(startX + CHUNK_SIZE * 0.5, startZ + CHUNK_SIZE * 0.5);
+    const isSpawnChunk = Math.abs(cx) <= 1 && Math.abs(cz) <= 1;
+    const targetTrees = midBiome.clearingNoise > 0.78 && !isSpawnChunk
+      ? 3 + Math.floor(r() * 3) // moonlit glade clearing!
+      : 8 + Math.floor(r() * 5); // lush dense forest!
+
+    let attempts = 0;
+    while (placedTrees.length < targetTrees && attempts < 55) {
+      attempts++;
+      const x = startX + 1.5 + r() * (CHUNK_SIZE - 3.0);
+      const z = startZ + 1.5 + r() * (CHUNK_SIZE - 3.0);
+
+      // Keep spawn clearing & opening moon sightline unobstructed
+      if (Math.hypot(x, z) < 6.4) continue;
+      if (z > -2 && z < 17 && Math.abs(x + z * 0.25) < 3.4) continue;
+
+      let tooClose = false;
+      for (const pt of placedTrees) {
+        if (Math.hypot(x - pt.x, z - pt.z) < 4.5) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (tooClose) continue;
+
+      const b = getForestBiome(x, z);
+      const roll = r();
+      let pi;
+      if (b.deadNoise > 0.72 && roll < 0.42) {
+        pi = 3; // Haunted dead-snag hollow
+      } else if (b.pineNoise > 0.58 && roll < 0.52) {
+        pi = 2; // Mossy pine grove
+      } else if (roll < 0.30) {
+        pi = 0; // Ancient oak
+      } else if (roll < 0.55) {
+        pi = 1; // Tall oak
+      } else if (roll < 0.75) {
+        pi = 2; // Mossy pine
+      } else if (roll < 0.87) {
+        pi = 3; // Dead snag
+      } else {
+        pi = 4; // Young sapling
+      }
+
+      const s = 0.78 + r() * 0.54;
+      const y = getGroundHeight(x, z) - 0.12;
+      treeMatsByProto[pi].push(
+        composeMat(x, y, z, s, s, s, (r() - 0.5) * 0.08, r() * Math.PI * 2, (r() - 0.5) * 0.08)
+      );
+      const col = { x, z, r: protos[pi].colRadius * s };
+      localColliders.push(col);
+      placedTrees.push(col);
+    }
+
+    // Boulders
+    const rockCount = 2 + Math.floor(r() * 3);
+    for (let i = 0; i < rockCount; i++) {
+      const x = startX + 2 + r() * (CHUNK_SIZE - 4);
+      const z = startZ + 2 + r() * (CHUNK_SIZE - 4);
+      if (Math.hypot(x, z) < 5.5) continue;
+      const y = getGroundHeight(x, z);
+      const sx = 0.55 + r() * 1.05;
+      const sy = 0.45 + r() * 0.65;
+      const sz = 0.55 + r() * 0.95;
+      rockMats.push(composeMat(x, y + sy * 0.2, z, sx, sy, sz, r() * 0.3, r() * Math.PI * 2, r() * 0.3));
+      if (sx > 0.95) localColliders.push({ x, z, r: Math.max(sx, sz) * 0.68 });
+    }
+
+    // Fallen mossy log
+    if (r() < 0.62) {
+      const x = startX + 4 + r() * (CHUNK_SIZE - 8);
+      const z = startZ + 4 + r() * (CHUNK_SIZE - 8);
+      if (Math.hypot(x, z) > 6.5) {
+        const nrm = getGroundNormal(x, z);
+        const y = getGroundHeight(x, z) + 0.04;
+        const s = 0.8 + r() * 0.6;
+        logMats.push(composeMat(x, y, z, s, s, s, nrm.z * 0.5, r() * Math.PI * 2, -nrm.x * 0.5));
+      }
+    }
+
+    // Ferns & undergrowth (clustered naturally near tree roots + scattered)
+    const fernCount = 18;
+    for (let i = 0; i < fernCount; i++) {
+      let x, z;
+      if (i < 11 && placedTrees.length > 0) {
+        const host = placedTrees[Math.floor(r() * placedTrees.length)];
+        const a = r() * Math.PI * 2;
+        const d = host.r + 0.45 + r() * 2.2;
+        x = host.x + Math.cos(a) * d;
+        z = host.z + Math.sin(a) * d;
+      } else {
+        x = startX + r() * CHUNK_SIZE;
+        z = startZ + r() * CHUNK_SIZE;
+      }
+      const y = getGroundHeight(x, z);
+      const s = 0.68 + r() * 0.82;
+      fernMats.push(composeMat(x, y, z, s, s * (0.8 + r() * 0.42), s, 0, r() * Math.PI * 2, 0));
+    }
+
+    const data = { cx, cz, treeMatsByProto, rockMats, logMats, fernMats, colliders: localColliders, treeCount: placedTrees.length };
+    chunkCache.set(key, data);
+    if (chunkCache.size > MAX_CACHE) {
+      const oldest = chunkCache.keys().next().value;
+      chunkCache.delete(oldest);
+    }
+    return data;
+  }
+
+  // Reusable Float32Array upload helper (minimizes GC while exploring)
+  function uploadThinMatrices(mesh, lists) {
+    if (!mesh) return;
+    let total = 0;
+    for (let i = 0; i < lists.length; i++) total += lists[i].length;
+    if (total === 0) {
+      mesh.setEnabled(false);
+      return;
+    }
+    mesh.setEnabled(true);
+    const buf = new Float32Array(total * 16);
+    let offset = 0;
+    for (let i = 0; i < lists.length; i++) {
+      const list = lists[i];
+      for (let j = 0; j < list.length; j++) {
+        list[j].copyToArray(buf, offset);
+        offset += 16;
+      }
+    }
+    mesh.thinInstanceSetBuffer('matrix', buf, 16, true);
+    mesh.thinInstanceRefreshBoundingInfo(false);
+  }
+
+  // Active circular-ish 5x5 chunk offsets (21 chunks) matching terrain streamer
+  const offsets = [];
+  for (let dz = -TERRAIN_ACTIVE_RADIUS; dz <= TERRAIN_ACTIVE_RADIUS; dz++) {
+    for (let dx = -TERRAIN_ACTIVE_RADIUS; dx <= TERRAIN_ACTIVE_RADIUS; dx++) {
+      if (Math.abs(dx) === TERRAIN_ACTIVE_RADIUS && Math.abs(dz) === TERRAIN_ACTIVE_RADIUS) continue;
+      offsets.push([dx, dz]);
+    }
+  }
+
+  let curCx = null;
+  let curCz = null;
+  let activeTreeCount = 0;
+  let activeColliders = [];
+
+  function update(px, pz) {
+    const cx = Math.floor(px / CHUNK_SIZE);
+    const cz = Math.floor(pz / CHUNK_SIZE);
+    if (cx === curCx && cz === curCz) return false;
+    curCx = cx;
+    curCz = cz;
+
+    const protoLists = protos.map(() => []);
+    const rockLists = [];
+    const logLists = [];
+    const fernLists = [];
+    activeColliders = [];
+    activeTreeCount = 0;
+
+    for (const [dx, dz] of offsets) {
+      const cd = generateChunkData(cx + dx, cz + dz);
+      activeTreeCount += cd.treeCount;
+      for (let p = 0; p < protos.length; p++) {
+        protoLists[p].push(cd.treeMatsByProto[p]);
+      }
+      rockLists.push(cd.rockMats);
+      logLists.push(cd.logMats);
+
+      // Keep ferns & collision checks only in inner 3x3 ring (huge mobile overdraw + CPU savings!)
+      if (Math.abs(dx) <= 1 && Math.abs(dz) <= 1) {
+        fernLists.push(cd.fernMats);
+        for (let i = 0; i < cd.colliders.length; i++) {
+          activeColliders.push(cd.colliders[i]);
+        }
+      }
+    }
+
+    for (let p = 0; p < protos.length; p++) {
+      uploadThinMatrices(protos[p].barkMesh, protoLists[p]);
+      if (protos[p].leafMesh) {
+        uploadThinMatrices(protos[p].leafMesh, protoLists[p]);
+      }
+    }
+    uploadThinMatrices(rockProto, rockLists);
+    uploadThinMatrices(logProto, logLists);
+    uploadThinMatrices(tuftProto, fernLists);
+    return true;
+  }
+
+  update(0, 0);
 
   return {
-    colliders,
-    treeCount: spawnedTrees,
-    update(timeSec) {
-      // Gentle living nocturnal wind swaying hero leaf crowns
-      for (let i = 0; i < foliageInstances.length; i++) {
-        const fi = foliageInstances[i];
-        const w = Math.sin(timeSec * fi.speed + fi.phase);
-        fi.mesh.rotation.z = fi.baseZ + w * fi.amp;
-        fi.mesh.rotation.x = fi.baseX + Math.cos(timeSec * fi.speed * 0.7 + fi.phase) * fi.amp * 0.65;
-      }
+    get colliders() {
+      return activeColliders;
     },
+    get treeCount() {
+      return activeTreeCount;
+    },
+    update,
   };
 }

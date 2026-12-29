@@ -5,13 +5,14 @@ import {
   Vector3,
   Color3,
   Color4,
+  Light,
   SpotLight,
   ParticleSystem,
   Texture,
   GlowLayer,
   ImageProcessingConfiguration,
 } from '@babylonjs/core';
-import { createTerrain, getGroundHeight, WORLD_RADIUS } from './terrain.js';
+import { createTerrainStreamer, getGroundHeight } from './terrain.js';
 import { createNightSkyAndMoon } from './sky.js';
 import { createForestWorld } from './trees.js';
 import { ForestAudio } from './audio.js';
@@ -95,9 +96,9 @@ export class DarkForestGame {
     this.scene.clearColor = new Color4(0.025, 0.036, 0.062, 1);
     this.scene.ambientColor = new Color3(0.08, 0.11, 0.17);
 
-    // Rich nocturnal blue-slate exponential fog creating haunting layered silhouettes
+    // Rich nocturnal blue-slate exponential fog tuned for deep open-world visibility
     this.scene.fogMode = Scene.FOGMODE_EXP2;
-    this.scene.fogDensity = 0.032;
+    this.scene.fogDensity = 0.025;
     this.scene.fogColor = new Color3(0.048, 0.068, 0.106);
 
     // Filmic nocturnal tone mapping & crisp contrast
@@ -124,26 +125,28 @@ export class DarkForestGame {
     // Build Sky, Drifting Clouds, and Glowing Cratered Moon (creates moonLight + hemiLight)
     this.sky = createNightSkyAndMoon(this.scene, this.glowLayer);
 
-    // Handheld flashlight attached with subtle organic lag (unlimited, toggle freely)
+    // Handheld flashlight using FALLOFF_STANDARD so the beam genuinely illuminates trees, bark, and ground up to 58m away!
     this.flashlight = new SpotLight(
       'flashlight',
       this.playerPos.clone(),
       new Vector3(0, 0, 1),
-      Math.PI / 3.15,
-      1.55,
+      Math.PI / 2.45,
+      1.35,
       this.scene
     );
-    this.flashlight.diffuse = new Color3(1.0, 0.94, 0.80);
-    this.flashlight.specular = new Color3(1.0, 0.96, 0.88);
-    this.flashlight.intensity = 11.5;
-    this.flashlight.range = 44;
+    this.flashlight.falloffType = Light.FALLOFF_STANDARD;
+    this.flashlight.innerAngle = Math.PI / 4.8;
+    this.flashlight.diffuse = new Color3(1.0, 0.90, 0.70);
+    this.flashlight.specular = new Color3(1.0, 0.95, 0.82);
+    this.flashlight.intensity = 9.5;
+    this.flashlight.range = 58;
     this.flashlightDir = new Vector3(-0.2, 0, 0.98).normalize();
     this.flashlightPos = this.playerPos.clone();
 
-    // Build undulating PBR forest terrain
-    createTerrain(this.scene);
+    // Infinite chunked open-world terrain streamer (no valley walls!)
+    this.terrain = createTerrainStreamer(this.scene);
 
-    // Build rich procedural multi-tier branching forest with oak/pine bark & foliage clusters
+    // Infinite chunked open-world forest streamer (~200+ detailed trees around player at ~12 draw calls!)
     this.forest = createForestWorld(this.scene);
 
     // Build drifting ground mist & pale forest spores
@@ -155,17 +158,21 @@ export class DarkForestGame {
 
     this.loopPaused = false;
     window.__forestDebug = {
-      setView: (x, y, z, yaw, pitch, mode = 'playing') => {
+      setView: (x, z, yaw, pitch, mode = 'playing') => {
         if (mode) this.state = mode;
-        this.playerPos.set(x, y, z);
+        this.terrain.update(x, z);
+        this.forest.update(x, z);
+        this.playerPos.set(x, getGroundHeight(x, z) + PLAYER_EYE_HEIGHT, z);
         this.yaw = yaw;
         this.pitch = pitch;
         this.applyCameraTransform(0, true);
+        this.flashlight.intensity = this.flashlightOn ? 9.5 : 0;
         this.scene.render();
       },
       setFlashlight: (on) => {
         this.flashlightOn = on;
-        this.flashlight.intensity = on ? 11.5 : 0;
+        this.flashlight.intensity = on ? 9.5 : 0;
+        this.ui.flashlightBtn.classList.toggle('active', on);
         this.scene.render();
       },
       setLoopPaused: (paused) => {
@@ -179,6 +186,11 @@ export class DarkForestGame {
         state: this.state,
         fps: Math.round(this.engine.getFps()),
         trees: this.forest.treeCount,
+        chunks: this.terrain.chunkCount,
+        chunk: this.terrain.getChunkCoords(),
+        colliders: this.forest.colliders.length,
+        flashlightOn: this.flashlightOn,
+        flashlightIntensity: this.flashlight.intensity,
         activeMeshes: this.scene.getActiveMeshes().length,
       }),
     };
@@ -201,20 +213,20 @@ export class DarkForestGame {
   buildAtmosphereParticles() {
     // Low drifting eerie ground fog wisps hugging the forest floor (standard alpha blend)
     const mistTex = createSoftSpriteTexture(this.scene, 0.55, 130, 152, 188, 128);
-    this.mistSystem = new ParticleSystem('groundMist', 64, this.scene);
+    this.mistSystem = new ParticleSystem('groundMist', 60, this.scene);
     this.mistSystem.particleTexture = mistTex;
     this.mistSystem.blendMode = ParticleSystem.BLENDMODE_STANDARD;
     this.mistSystem.emitter = this.playerPos;
-    this.mistSystem.minEmitBox = new Vector3(-22, -1.65, -22);
-    this.mistSystem.maxEmitBox = new Vector3(22, -0.85, 22);
+    this.mistSystem.minEmitBox = new Vector3(-24, -1.65, -24);
+    this.mistSystem.maxEmitBox = new Vector3(24, -0.85, 24);
     this.mistSystem.color1 = new Color4(0.32, 0.42, 0.58, 0.085);
     this.mistSystem.color2 = new Color4(0.24, 0.32, 0.46, 0.055);
     this.mistSystem.colorDead = new Color4(0.18, 0.24, 0.34, 0.0);
-    this.mistSystem.minSize = 3.2;
-    this.mistSystem.maxSize = 6.2;
+    this.mistSystem.minSize = 3.4;
+    this.mistSystem.maxSize = 6.4;
     this.mistSystem.minLifeTime = 6.5;
     this.mistSystem.maxLifeTime = 12.0;
-    this.mistSystem.emitRate = 7;
+    this.mistSystem.emitRate = 6;
     this.mistSystem.direction1 = new Vector3(-0.32, 0.01, -0.2);
     this.mistSystem.direction2 = new Vector3(0.42, 0.04, 0.32);
     this.mistSystem.minEmitPower = 0.18;
@@ -225,12 +237,12 @@ export class DarkForestGame {
 
     // Subtle ghostly moonlit spores / pale forest fireflies hanging between tree trunks
     const sporeTex = createSoftSpriteTexture(this.scene, 0.92, 200, 226, 255, 64);
-    this.sporeSystem = new ParticleSystem('moonSpores', 50, this.scene);
+    this.sporeSystem = new ParticleSystem('moonSpores', 48, this.scene);
     this.sporeSystem.particleTexture = sporeTex;
     this.sporeSystem.blendMode = ParticleSystem.BLENDMODE_ADD;
     this.sporeSystem.emitter = this.playerPos;
-    this.sporeSystem.minEmitBox = new Vector3(-16, -1.2, -16);
-    this.sporeSystem.maxEmitBox = new Vector3(16, 4.4, 16);
+    this.sporeSystem.minEmitBox = new Vector3(-18, -1.2, -18);
+    this.sporeSystem.maxEmitBox = new Vector3(18, 4.4, 18);
     this.sporeSystem.color1 = new Color4(0.75, 0.88, 1.0, 0.55);
     this.sporeSystem.color2 = new Color4(0.92, 0.80, 0.52, 0.42);
     this.sporeSystem.colorDead = new Color4(0.5, 0.65, 0.85, 0.0);
@@ -238,7 +250,7 @@ export class DarkForestGame {
     this.sporeSystem.maxSize = 0.08;
     this.sporeSystem.minLifeTime = 4.0;
     this.sporeSystem.maxLifeTime = 8.0;
-    this.sporeSystem.emitRate = 7;
+    this.sporeSystem.emitRate = 6;
     this.sporeSystem.direction1 = new Vector3(-0.22, -0.1, -0.22);
     this.sporeSystem.direction2 = new Vector3(0.22, 0.22, 0.22);
     this.sporeSystem.minEmitPower = 0.08;
@@ -285,6 +297,7 @@ export class DarkForestGame {
     this.ui.flashlightBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      this.audio.unlock();
       this.toggleFlashlight();
     });
 
@@ -413,6 +426,7 @@ export class DarkForestGame {
 
   toggleFlashlight() {
     this.flashlightOn = !this.flashlightOn;
+    this.flashlight.intensity = this.flashlightOn ? 9.5 : 0;
     this.audio.playClick();
     this.ui.flashlightBtn.classList.toggle('active', this.flashlightOn);
   }
@@ -420,10 +434,14 @@ export class DarkForestGame {
   startGame() {
     this.state = 'playing';
     this.flashlightOn = true;
+    this.flashlight.intensity = 9.5;
     this.sprintToggle = false;
     this.playerPos.set(0, getGroundHeight(0, -2.5) + PLAYER_EYE_HEIGHT, -2.5);
     this.yaw = -0.22;
     this.pitch = 0.06;
+
+    this.terrain.update(0, -2.5);
+    this.forest.update(0, -2.5);
 
     this.ui.titleScreen.classList.add('hidden');
     this.ui.pauseScreen.classList.add('hidden');
@@ -437,19 +455,25 @@ export class DarkForestGame {
     this.camera.position.set(this.playerPos.x, this.playerPos.y + bobY, this.playerPos.z);
     this.camera.rotation.set(this.pitch, this.yaw, 0);
 
-    const lookDir = this.camera.getDirection(Vector3.Forward());
-    const rightDir = this.camera.getDirection(Vector3.Right());
+    // Compute exact analytical forward & right vectors directly from yaw/pitch (never stale matrix cache!)
+    const cp = Math.cos(this.pitch);
+    const lookDir = new Vector3(
+      Math.sin(this.yaw) * cp,
+      -Math.sin(this.pitch),
+      Math.cos(this.yaw) * cp
+    ).normalize();
+    const rightDir = new Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
     const targetPos = this.camera.position
-      .add(rightDir.scale(0.18))
-      .add(new Vector3(0, -0.14, 0));
+      .add(rightDir.scale(0.16))
+      .add(new Vector3(0, -0.10, 0));
 
     if (instant) {
       this.flashlightDir.copyFrom(lookDir);
       this.flashlightPos.copyFrom(targetPos);
     } else {
-      Vector3.LerpToRef(this.flashlightDir, lookDir, 0.24, this.flashlightDir);
+      Vector3.LerpToRef(this.flashlightDir, lookDir, 0.34, this.flashlightDir);
       this.flashlightDir.normalize();
-      Vector3.LerpToRef(this.flashlightPos, targetPos, 0.32, this.flashlightPos);
+      Vector3.LerpToRef(this.flashlightPos, targetPos, 0.42, this.flashlightPos);
     }
     this.flashlight.position.copyFrom(this.flashlightPos);
     this.flashlight.direction.copyFrom(this.flashlightDir);
@@ -458,16 +482,18 @@ export class DarkForestGame {
   tick(dt) {
     this.elapsed += dt;
     this.sky.update(this.elapsed);
-    this.forest.update(this.elapsed);
 
     if (this.state === 'title') {
       // Atmospheric slow sway looking slightly up through branching oaks to the glowing moon & clouds
       const sway = Math.sin(this.elapsed * 0.16) * 0.14;
+      const tPitch = -0.27 + Math.sin(this.elapsed * 0.19) * 0.03;
+      const tYaw = -0.25 + sway;
       this.camera.position.set(Math.sin(this.elapsed * 0.12) * 0.9, getGroundHeight(0, -3.5) + 1.85, -3.8);
-      this.camera.rotation.set(-0.27 + Math.sin(this.elapsed * 0.19) * 0.03, -0.25 + sway, 0);
+      this.camera.rotation.set(tPitch, tYaw, 0);
+      const cp = Math.cos(tPitch);
       this.flashlight.position.copyFrom(this.camera.position);
-      this.flashlight.direction.copyFrom(this.camera.getDirection(Vector3.Forward()));
-      this.flashlight.intensity = 4.2;
+      this.flashlight.direction.set(Math.sin(tYaw) * cp, -Math.sin(tPitch), Math.cos(tYaw) * cp).normalize();
+      this.flashlight.intensity = 3.2;
       return;
     }
 
@@ -493,7 +519,7 @@ export class DarkForestGame {
     const wantsSprint = this.sprintToggle || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     this.sprinting = wantsSprint && moving;
 
-    const speed = this.sprinting ? 5.65 : 3.25;
+    const speed = this.sprinting ? 6.2 : 3.4;
     const fwdX = Math.sin(this.yaw);
     const fwdZ = Math.cos(this.yaw);
     const rightX = Math.cos(this.yaw);
@@ -502,15 +528,7 @@ export class DarkForestGame {
     let nextX = this.playerPos.x + (fwdX * my + rightX * mx) * speed * dt;
     let nextZ = this.playerPos.z + (fwdZ * my + rightZ * mx) * speed * dt;
 
-    // Keep inside valley boundary
-    const rFromCenter = Math.hypot(nextX, nextZ);
-    if (rFromCenter > WORLD_RADIUS - 3) {
-      const s = (WORLD_RADIUS - 3) / rFromCenter;
-      nextX *= s;
-      nextZ *= s;
-    }
-
-    // Smooth sliding collision against tree trunks & boulders
+    // Smooth sliding collision against tree trunks & boulders in neighboring chunks only
     for (const c of this.forest.colliders) {
       const dx = nextX - c.x;
       const dz = nextZ - c.z;
@@ -526,6 +544,10 @@ export class DarkForestGame {
     this.playerPos.x = nextX;
     this.playerPos.z = nextZ;
     this.playerPos.y = getGroundHeight(nextX, nextZ) + PLAYER_EYE_HEIGHT;
+
+    // Seamlessly stream infinite open-world terrain & forest chunks as player crosses chunk borders!
+    this.terrain.update(nextX, nextZ);
+    this.forest.update(nextX, nextZ);
 
     // Subtle organic head-bob + footsteps audio sync
     let bobY = 0;
@@ -543,7 +565,6 @@ export class DarkForestGame {
     }
 
     this.applyCameraTransform(bobY);
-    this.flashlight.intensity = this.flashlightOn ? 11.5 : 0;
     this.audio.update(dt);
   }
 }
