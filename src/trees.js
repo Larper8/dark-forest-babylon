@@ -539,7 +539,7 @@ function makeBarkMaterial(name, prefix, scene, uTint = new Color3(0.84, 0.86, 0.
   mat.roughness = 0.94;
   mat.specularIntensity = 0.48;
   mat.environmentIntensity = 0.46;
-  mat.maxSimultaneousLights = 5;
+  mat.maxSimultaneousLights = 3;
   mat.backFaceCulling = true;
   return mat;
 }
@@ -561,7 +561,7 @@ function makeFoliageMaterial(name, texturePath, scene, tint = new Color3(0.82, 0
   mat.roughness = 0.78;
   mat.specularIntensity = 0.34;
   mat.environmentIntensity = 0.48;
-  mat.maxSimultaneousLights = 5;
+  mat.maxSimultaneousLights = 3;
   mat.backFaceCulling = false;
   mat.twoSidedLighting = true;
   mat.forceDepthWrite = true;
@@ -838,7 +838,7 @@ export function createForestWorld(scene, reservedSpots = []) {
   rockMat.metallic = 0.0;
   rockMat.roughness = 0.9;
   rockMat.specularIntensity = 0.35;
-  rockMat.maxSimultaneousLights = 5;
+  rockMat.maxSimultaneousLights = 3;
 
   const rockBuf = createBufferSet(true);
   const rockBase = Mesh.CreateIcoSphere('tmpRock', { radius: 1, subdivisions: 2 }, scene);
@@ -927,7 +927,7 @@ export function createForestWorld(scene, reservedSpots = []) {
   grassMat.backFaceCulling = false;
   grassMat.twoSidedLighting = true;
   grassMat.environmentIntensity = 0.38;
-  grassMat.maxSimultaneousLights = 5;
+  grassMat.maxSimultaneousLights = 3;
 
   const tuftBuf = createBufferSet(true);
   for (let p = 0; p < 3; p++) {

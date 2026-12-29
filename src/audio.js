@@ -1,14 +1,12 @@
-// Procedural Web Audio API soundscape (wind, footsteps, owl, creaks, heartbeat, chimes)
+// Procedural Web Audio API soundscape (wind, footsteps, distant owl & wood creaks)
 export class ForestAudio {
   constructor() {
     this.ctx = null;
     this.master = null;
     this.windGain = null;
-    this.droneGain = null;
     this.enabled = true;
     this.initialized = false;
     this.nextAmbientEvent = 4;
-    this.nextBeatTime = 0;
   }
 
   unlock() {
@@ -55,32 +53,32 @@ export class ForestAudio {
     lfo.start();
 
     this.windGain = this.ctx.createGain();
-    this.windGain.gain.value = 0.22;
+    this.windGain.gain.value = 0.24;
 
     windSrc.connect(windFilter);
     windFilter.connect(this.windGain);
     this.windGain.connect(this.master);
     windSrc.start();
 
-    // Low eerie tension drone rising as entity approaches
+    // Subtle deep forest ambience bed
     const drone1 = this.ctx.createOscillator();
     const drone2 = this.ctx.createOscillator();
-    drone1.type = 'sawtooth';
+    drone1.type = 'sine';
     drone2.type = 'triangle';
-    drone1.frequency.value = 51;
-    drone2.frequency.value = 53.8; // uneasy beat frequency
+    drone1.frequency.value = 54;
+    drone2.frequency.value = 55.2;
 
     const droneFilter = this.ctx.createBiquadFilter();
     droneFilter.type = 'lowpass';
-    droneFilter.frequency.value = 160;
+    droneFilter.frequency.value = 120;
 
-    this.droneGain = this.ctx.createGain();
-    this.droneGain.gain.value = 0.015;
+    const droneGain = this.ctx.createGain();
+    droneGain.gain.value = 0.022;
 
     drone1.connect(droneFilter);
     drone2.connect(droneFilter);
-    droneFilter.connect(this.droneGain);
-    this.droneGain.connect(this.master);
+    droneFilter.connect(droneGain);
+    droneGain.connect(this.master);
     drone1.start();
     drone2.start();
 
@@ -134,46 +132,6 @@ export class ForestAudio {
     osc.stop(now + 0.055);
   }
 
-  playLanternCollect() {
-    if (!this.initialized || !this.enabled || !this.ctx) return;
-    const now = this.ctx.currentTime;
-    const freqs = [293.66, 349.23, 440.0, 587.33]; // D minor haunting bell chord
-    freqs.forEach((f, idx) => {
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(f, now + idx * 0.055);
-      gain.gain.setValueAtTime(0.001, now + idx * 0.055);
-      gain.gain.linearRampToValueAtTime(0.12 / (idx * 0.35 + 1), now + idx * 0.055 + 0.04);
-      gain.gain.exponentialRampToValueAtTime(0.0008, now + idx * 0.055 + 2.4);
-      osc.connect(gain);
-      gain.connect(this.master);
-      osc.start(now + idx * 0.055);
-      osc.stop(now + idx * 0.055 + 2.5);
-    });
-  }
-
-  playHeartbeat(intensity) {
-    if (!this.initialized || !this.enabled || !this.ctx) return;
-    const now = this.ctx.currentTime;
-    const thump = (delay, peak, freq) => {
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + delay);
-      osc.frequency.exponentialRampToValueAtTime(28, now + delay + 0.14);
-      gain.gain.setValueAtTime(0.001, now + delay);
-      gain.gain.linearRampToValueAtTime(peak * intensity, now + delay + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + delay + 0.18);
-      osc.connect(gain);
-      gain.connect(this.master);
-      osc.start(now + delay);
-      osc.stop(now + delay + 0.2);
-    };
-    thump(0, 0.36, 62);
-    thump(0.18, 0.22, 52);
-  }
-
   playDistantOwlOrCreak() {
     if (!this.initialized || !this.enabled || !this.ctx) return;
     const now = this.ctx.currentTime;
@@ -220,21 +178,8 @@ export class ForestAudio {
     }
   }
 
-  update(dt, dangerLevel, elapsedSec) {
+  update(dt) {
     if (!this.initialized || !this.enabled || !this.ctx) return;
-    if (this.droneGain) {
-      const target = 0.014 + dangerLevel * 0.19;
-      this.droneGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.15);
-    }
-    if (this.windGain) {
-      this.windGain.gain.setTargetAtTime(0.2 + dangerLevel * 0.1, this.ctx.currentTime, 0.25);
-    }
-
-    if (dangerLevel > 0.24 && elapsedSec >= this.nextBeatTime) {
-      this.playHeartbeat(Math.min(1, (dangerLevel - 0.18) * 1.3));
-      this.nextBeatTime = elapsedSec + (1.05 - dangerLevel * 0.58);
-    }
-
     this.nextAmbientEvent -= dt;
     if (this.nextAmbientEvent <= 0) {
       this.playDistantOwlOrCreak();

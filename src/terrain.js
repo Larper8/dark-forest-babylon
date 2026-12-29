@@ -150,7 +150,7 @@ export function createTerrain(scene) {
   mat.environmentIntensity = 0.35;
   mat.albedoColor = new Color3(0.84, 0.86, 0.90);
   mat.specularIntensity = 0.48;
-  mat.maxSimultaneousLights = 5;
+  mat.maxSimultaneousLights = 3;
 
   ground.material = mat;
   ground.freezeWorldMatrix();
